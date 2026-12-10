@@ -51,12 +51,13 @@ OIDC configuration requires setting up a client in your OIDC provider. You will 
 
 - **Issuer URL**
 - **Client ID**
-- **Client Secret**
+- **Client Secret** (optional for public clients; Burrito uses PKCE with S256)
 - **Redirect URL** (should be `https://<your-domain>/auth/callback`)
 - **Scopes** (typically `openid`, `profile`, and `email`)
 
-The client secret must be stored in a Kubernetes Secret and referenced in the deployment environment variables.
+For confidential clients, the client secret must be stored in a Kubernetes Secret and referenced in the deployment environment variables.
 The environment variable name for the client secret must be `BURRITO_SERVER_OIDC_CLIENTSECRET`.
+For public clients using PKCE, omit `BURRITO_SERVER_OIDC_CLIENTSECRET`.
 
 ```yaml
 config:
