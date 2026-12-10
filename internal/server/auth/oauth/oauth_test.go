@@ -22,6 +22,9 @@ import (
 
 type capturedTokenRequest struct {
 	AuthHeader string
+	BasicUser  string
+	BasicPass  string
+	HasBasic   bool
 	Form       url.Values
 }
 
@@ -78,9 +81,13 @@ func newMockOIDCProvider(t *testing.T, clientID string) *mockOIDCProvider {
 			http.Error(w, "bad form", http.StatusBadRequest)
 			return
 		}
+		basicUser, basicPass, hasBasic := r.BasicAuth()
 		m.mu.Lock()
 		m.calls = append(m.calls, capturedTokenRequest{
 			AuthHeader: r.Header.Get("Authorization"),
+			BasicUser:  basicUser,
+			BasicPass:  basicPass,
+			HasBasic:   hasBasic,
 			Form:       r.PostForm,
 		})
 		m.mu.Unlock()
@@ -133,75 +140,81 @@ func (m *mockOIDCProvider) tokenCalls() []capturedTokenRequest {
 	return out
 }
 
-func newTestServer(t *testing.T, h *OAuthAuthHandlers, store sessions.Store) *echo.Echo {
-	t.Helper()
-	e := echo.New()
-	e.Use(session.Middleware(store))
-	e.GET("/auth/login", h.HandleLogin)
-	e.GET("/auth/callback", h.HandleCallback)
-	return e
-}
+const testCookieName = "burrito_session"
 
-func TestOAuthPKCE_PublicClient(t *testing.T) {
-	const clientID = "burrito-public"
-	const cookieName = "burrito_session"
+func newTestHandlers(t *testing.T, clientID, clientSecret string) (*OAuthAuthHandlers, *mockOIDCProvider, *echo.Echo, sessions.Store) {
+	t.Helper()
 
 	mock := newMockOIDCProvider(t, clientID)
 	cfg := &config.Config{
 		Server: config.ServerConfig{
 			OIDC: config.OIDCConfig{
-				Enabled:     true,
-				IssuerURL:   mock.server.URL,
-				ClientID:    clientID,
-				RedirectURL: "https://burrito.example.com/auth/callback",
-				Scopes:      []string{"openid", "profile", "email"},
+				Enabled:      true,
+				IssuerURL:    mock.server.URL,
+				ClientID:     clientID,
+				ClientSecret: clientSecret,
+				RedirectURL:  "https://burrito.example.com/auth/callback",
+				Scopes:       []string{"openid", "profile", "email"},
 			},
 		},
 	}
 
-	h, err := New(cfg, context.Background(), nil, cookieName)
+	h, err := New(cfg, context.Background(), nil, testCookieName)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
-	if h.OAuth2Config.Endpoint.AuthStyle != oauth2.AuthStyleInParams {
-		t.Fatalf("AuthStyle = %v, want AuthStyleInParams for public client", h.OAuth2Config.Endpoint.AuthStyle)
-	}
 
 	store := sessions.NewCookieStore([]byte("0123456789abcdef0123456789abcdef"))
-	e := newTestServer(t, h, store)
+	e := echo.New()
+	e.Use(session.Middleware(store))
+	e.GET("/auth/login", h.HandleLogin)
+	e.GET("/auth/callback", h.HandleCallback)
+	return h, mock, e, store
+}
 
-	// Step 1: login redirects with PKCE S256 challenge and stores verifier in session.
-	loginReq := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
-	loginRec := httptest.NewRecorder()
-	e.ServeHTTP(loginRec, loginReq)
+func startLogin(t *testing.T, e *echo.Echo) (string, string, []*http.Cookie) {
+	t.Helper()
 
-	if loginRec.Code != http.StatusTemporaryRedirect {
-		t.Fatalf("login status = %d, want %d", loginRec.Code, http.StatusTemporaryRedirect)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+	if rec.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("login status = %d, want %d", rec.Code, http.StatusTemporaryRedirect)
 	}
-	redirectURL, err := url.Parse(loginRec.Header().Get("Location"))
+
+	redirectURL, err := url.Parse(rec.Header().Get("Location"))
 	if err != nil {
 		t.Fatalf("invalid redirect URL: %v", err)
 	}
 	q := redirectURL.Query()
 	state := q.Get("state")
 	challenge := q.Get("code_challenge")
-	method := q.Get("code_challenge_method")
 	if state == "" {
 		t.Fatal("login redirect missing state")
 	}
-	if method != "S256" {
+	if method := q.Get("code_challenge_method"); method != "S256" {
 		t.Fatalf("code_challenge_method = %q, want %q", method, "S256")
 	}
 	if challenge == "" {
 		t.Fatal("login redirect missing code_challenge")
 	}
 
-	cookies := loginRec.Result().Cookies()
+	cookies := rec.Result().Cookies()
 	if len(cookies) == 0 {
 		t.Fatal("login response missing session cookie")
 	}
+	return state, challenge, cookies
+}
 
-	// Step 2: callback exchanges code with verifier and client_id in form body, no Basic auth.
+func TestOAuthPKCE_PublicClient(t *testing.T) {
+	const clientID = "burrito-public"
+
+	h, mock, e, store := newTestHandlers(t, clientID, "")
+	if h.OAuth2Config.Endpoint.AuthStyle != oauth2.AuthStyleInParams {
+		t.Fatalf("AuthStyle = %v, want AuthStyleInParams for public client", h.OAuth2Config.Endpoint.AuthStyle)
+	}
+
+	state, challenge, cookies := startLogin(t, e)
+
 	cbReq := httptest.NewRequest(http.MethodGet, "/auth/callback?state="+url.QueryEscape(state)+"&code=auth-code-123", nil)
 	for _, ck := range cookies {
 		cbReq.AddCookie(ck)
@@ -243,7 +256,7 @@ func TestOAuthPKCE_PublicClient(t *testing.T) {
 	for _, ck := range cbRec.Result().Cookies() {
 		postReq.AddCookie(ck)
 	}
-	sess, err := store.Get(postReq, cookieName)
+	sess, err := store.Get(postReq, testCookieName)
 	if err != nil {
 		t.Fatalf("failed to decode post-callback session: %v", err)
 	}
@@ -261,49 +274,16 @@ func TestOAuthPKCE_PublicClient(t *testing.T) {
 func TestOAuthPKCE_ConfidentialClient(t *testing.T) {
 	const clientID = "burrito-confidential"
 	const clientSecret = "top-secret"
-	const cookieName = "burrito_session"
 
-	mock := newMockOIDCProvider(t, clientID)
-	cfg := &config.Config{
-		Server: config.ServerConfig{
-			OIDC: config.OIDCConfig{
-				Enabled:      true,
-				IssuerURL:    mock.server.URL,
-				ClientID:     clientID,
-				ClientSecret: clientSecret,
-				RedirectURL:  "https://burrito.example.com/auth/callback",
-				Scopes:       []string{"openid", "profile", "email"},
-			},
-		},
-	}
-
-	h, err := New(cfg, context.Background(), nil, cookieName)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
+	h, mock, e, _ := newTestHandlers(t, clientID, clientSecret)
 	if h.OAuth2Config.Endpoint.AuthStyle != oauth2.AuthStyleAutoDetect {
 		t.Fatalf("AuthStyle = %v, want AuthStyleAutoDetect for confidential client", h.OAuth2Config.Endpoint.AuthStyle)
 	}
 
-	store := sessions.NewCookieStore([]byte("0123456789abcdef0123456789abcdef"))
-	e := newTestServer(t, h, store)
-
-	loginReq := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
-	loginRec := httptest.NewRecorder()
-	e.ServeHTTP(loginRec, loginReq)
-
-	redirectURL, err := url.Parse(loginRec.Header().Get("Location"))
-	if err != nil {
-		t.Fatalf("invalid redirect URL: %v", err)
-	}
-	state := redirectURL.Query().Get("state")
-	challenge := redirectURL.Query().Get("code_challenge")
-	if redirectURL.Query().Get("code_challenge_method") != "S256" || challenge == "" {
-		t.Fatalf("confidential client login missing S256 PKCE challenge: %s", redirectURL.RawQuery)
-	}
+	state, challenge, cookies := startLogin(t, e)
 
 	cbReq := httptest.NewRequest(http.MethodGet, "/auth/callback?state="+url.QueryEscape(state)+"&code=auth-code-456", nil)
-	for _, ck := range loginRec.Result().Cookies() {
+	for _, ck := range cookies {
 		cbReq.AddCookie(ck)
 	}
 	cbRec := httptest.NewRecorder()
@@ -316,40 +296,19 @@ func TestOAuthPKCE_ConfidentialClient(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("token endpoint calls = %d, want 1", len(calls))
 	}
-	if got := oauth2.S256ChallengeFromVerifier(calls[0].Form.Get("code_verifier")); got != challenge {
+	call := calls[0]
+	if got := oauth2.S256ChallengeFromVerifier(call.Form.Get("code_verifier")); got != challenge {
 		t.Errorf("S256(code_verifier) = %q, want code_challenge %q", got, challenge)
 	}
-	if calls[0].AuthHeader == "" && calls[0].Form.Get("client_secret") == "" {
-		t.Error("expected client credentials to be sent for confidential client")
+	if !call.HasBasic || call.BasicUser != clientID || call.BasicPass != clientSecret {
+		t.Errorf("Basic auth = (%v, %q, %q), want (true, %q, %q)", call.HasBasic, call.BasicUser, call.BasicPass, clientID, clientSecret)
 	}
 }
 
 func TestOAuthPKCE_MissingVerifier(t *testing.T) {
-	const clientID = "burrito-public"
-	const cookieName = "burrito_session"
-
-	mock := newMockOIDCProvider(t, clientID)
-	cfg := &config.Config{
-		Server: config.ServerConfig{
-			OIDC: config.OIDCConfig{
-				Enabled:     true,
-				IssuerURL:   mock.server.URL,
-				ClientID:    clientID,
-				RedirectURL: "https://burrito.example.com/auth/callback",
-				Scopes:      []string{"openid"},
-			},
-		},
-	}
-
-	h, err := New(cfg, context.Background(), nil, cookieName)
-	if err != nil {
-		t.Fatalf("New() error = %v", err)
-	}
-
-	store := sessions.NewCookieStore([]byte("0123456789abcdef0123456789abcdef"))
-	e := newTestServer(t, h, store)
+	_, mock, e, _ := newTestHandlers(t, "burrito-public", "")
 	e.GET("/seed-state-only", func(c *echo.Context) error {
-		sess, err := session.Get(cookieName, c)
+		sess, err := session.Get(testCookieName, c)
 		if err != nil {
 			return err
 		}
