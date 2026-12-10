@@ -183,7 +183,7 @@ platform the runner pod runs on. Regenerate it, for example with
 
 `extraInitArgs` changes this behavior:
 
-- `["-upgrade"]` ignores the lock file and always installs the newest allowed versions,
-  as Burrito did up to v0.15.0;
+- `["-upgrade"]` ignores the lock file and always installs the newest allowed versions
+  (the previous default behavior);
 - `["-lockfile=readonly"]` fails the run when a required provider is missing from the lock
   file, or when there is no lock file, instead of silently selecting a version.
