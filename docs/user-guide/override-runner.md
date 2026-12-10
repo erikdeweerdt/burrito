@@ -168,3 +168,22 @@ spec:
           - mountPath: /.kube
             name: kubeconfig-volume
 ```
+
+## Init arguments and dependency lock files
+
+Burrito runs `init` without `-upgrade`. When the layer's directory contains a committed
+`.terraform.lock.hcl`, the locked provider versions are installed and checked against the
+recorded checksums. Without a lock file, the newest versions allowed by the version
+constraints are installed on every run.
+
+An outdated lock file makes `init` fail: when a locked version no longer satisfies the
+version constraint in the configuration, or when the lock file has no checksum for the
+platform the runner pod runs on. Regenerate it, for example with
+`terraform providers lock -platform=linux_amd64 -platform=linux_arm64`.
+
+`extraInitArgs` changes this behavior:
+
+- `["-upgrade"]` ignores the lock file and always installs the newest allowed versions,
+  as Burrito did up to v0.15.0;
+- `["-lockfile=readonly"]` fails the run when a required provider is missing from the lock
+  file, or when there is no lock file, instead of silently selecting a version.
