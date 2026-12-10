@@ -76,7 +76,7 @@ config:
           groups:
             - "burrito-admins"
 ...
-# Confidential clients only; omit envFrom for public PKCE clients
+# Confidential clients only; omit envFrom for public clients
 server:
   deployment:
     envFrom:
