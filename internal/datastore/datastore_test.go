@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -104,24 +105,31 @@ func TestStartTLS_AbsolutePaths(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name  string
-		http2 bool
+		name       string
+		protoMajor int
 	}{
-		{name: "HTTP/1.1", http2: false},
-		{name: "HTTP/2", http2: true},
+		{name: "HTTP/1.1", protoMajor: 1},
+		{name: "HTTP/2", protoMajor: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &http.Client{
 				Transport: &http.Transport{
 					TLSClientConfig:   &tls.Config{RootCAs: pool},
-					ForceAttemptHTTP2: tc.http2,
+					ForceAttemptHTTP2: tc.protoMajor == 2,
 				},
 			}
 			resp, err := client.Get("https://" + addr.String() + "/healthz")
 			if err != nil {
 				t.Fatalf("GET /healthz failed: %v", err)
 			}
-			defer resp.Body.Close()
+			defer func() {
+				if err := resp.Body.Close(); err != nil {
+					t.Errorf("failed to close response body: %v", err)
+				}
+			}()
+			if resp.ProtoMajor != tc.protoMajor {
+				t.Errorf("GET /healthz used HTTP/%d, want HTTP/%d", resp.ProtoMajor, tc.protoMajor)
+			}
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				t.Fatalf("failed to read response body: %v", err)
@@ -144,10 +152,23 @@ func TestStartTLS_AbsolutePaths(t *testing.T) {
 }
 
 func TestStartTLS_MissingFile(t *testing.T) {
-	e := echo.New()
-	sc := echo.StartConfig{Address: "127.0.0.1:0", HideBanner: true, HidePort: true}
-	err := startTLS(context.Background(), sc, e, filepath.Join(t.TempDir(), "missing.crt"), filepath.Join(t.TempDir(), "missing.key"))
-	if err == nil {
-		t.Fatal("expected error for missing cert file, got nil")
+	certPath, keyPath := writeSelfSignedCert(t, t.TempDir())
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+
+	for _, tc := range []struct {
+		name     string
+		certPath string
+		keyPath  string
+	}{
+		{name: "missing certificate", certPath: missing, keyPath: keyPath},
+		{name: "missing key", certPath: certPath, keyPath: missing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := echo.StartConfig{Address: "127.0.0.1:0", HideBanner: true, HidePort: true}
+			err := startTLS(context.Background(), sc, echo.New(), tc.certPath, tc.keyPath)
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("startTLS() error = %v, want a file-not-found error", err)
+			}
+		})
 	}
 }
