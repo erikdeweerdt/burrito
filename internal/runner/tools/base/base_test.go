@@ -15,10 +15,10 @@ func TestBaseTool_Init(t *testing.T) {
 		t.Fatalf("failed to create working dir: %v", err)
 	}
 
-	argsFile := filepath.Join(dir, "args.txt")
-	pwdFile := filepath.Join(dir, "pwd.txt")
+	// The stub records its arguments in a file relative to its working directory, so
+	// finding that file in workDir also proves where the command ran.
 	stubPath := filepath.Join(dir, "tofu")
-	script := "#!/bin/sh\npwd > \"" + pwdFile + "\"\nprintf '%s\\n' \"$@\" > \"" + argsFile + "\"\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > args.txt\n"
 	if err := os.WriteFile(stubPath, []byte(script), 0755); err != nil {
 		t.Fatalf("failed to write stub executable: %v", err)
 	}
@@ -36,22 +36,9 @@ func TestBaseTool_Init(t *testing.T) {
 		t.Errorf("WorkingDir = %q, want %q", tool.WorkingDir, workDir)
 	}
 
-	gotPwdBytes, err := os.ReadFile(pwdFile)
+	gotArgsBytes, err := os.ReadFile(filepath.Join(workDir, "args.txt"))
 	if err != nil {
-		t.Fatalf("failed to read recorded pwd: %v", err)
-	}
-	gotPwd := strings.TrimSpace(string(gotPwdBytes))
-	wantPwd, err := filepath.EvalSymlinks(workDir)
-	if err != nil {
-		t.Fatalf("failed to resolve working dir symlinks: %v", err)
-	}
-	if gotPwd != wantPwd {
-		t.Errorf("working dir = %q, want %q", gotPwd, wantPwd)
-	}
-
-	gotArgsBytes, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatalf("failed to read recorded args: %v", err)
+		t.Fatalf("failed to read args recorded in the working dir: %v", err)
 	}
 	gotArgs := strings.Split(strings.TrimSpace(string(gotArgsBytes)), "\n")
 	wantArgs := []string{"init", "-no-color"}
