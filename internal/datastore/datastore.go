@@ -76,6 +76,9 @@ func (s *Datastore) Exec() {
 	}
 }
 
+// startTLS reads the certificate and the key itself: given paths, Echo v5 opens them through
+// an fs.FS rooted at the working directory (StartConfig.CertFilesystem), which rejects
+// absolute paths such as DefaultCertPath.
 func startTLS(ctx context.Context, sc echo.StartConfig, h http.Handler, certPath, keyPath string) error {
 	cert, err := os.ReadFile(certPath)
 	if err != nil {
