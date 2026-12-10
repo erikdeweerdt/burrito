@@ -1,3 +1,6 @@
+# Fork-only workflow, never sent upstream: tests and publishes the image built from the
+# integration branch. The unit-tests, check-codegen and lint-go jobs are copies of the jobs
+# of the same name in ci.yaml, without the Codecov upload: copy them again when ci.yaml changes.
 name: Build Integration Image
 
 on:
@@ -6,6 +9,10 @@ on:
       - integration
 
 permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   unit-tests:
