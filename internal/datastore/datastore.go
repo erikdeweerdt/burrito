@@ -71,13 +71,28 @@ func (s *Datastore) Exec() {
 	sc := echo.StartConfig{Address: s.Config.Datastore.Addr}
 	var err error
 	if s.Config.Datastore.TLS {
-		err = sc.StartTLS(ctx, e, DefaultCertPath, DefaultKeyPath)
+		err = startTLS(ctx, sc, e, DefaultCertPath, DefaultKeyPath)
 	} else {
 		err = sc.Start(ctx, e)
 	}
 	if err != nil {
 		log.Fatalf("datastore stopped: %v", err)
 	}
+}
+
+// startTLS reads the certificate and the key itself: given paths, Echo v5 opens them through
+// an fs.FS rooted at the working directory (StartConfig.CertFilesystem), which rejects
+// absolute paths such as DefaultCertPath.
+func startTLS(ctx context.Context, sc echo.StartConfig, h http.Handler, certPath, keyPath string) error {
+	cert, err := os.ReadFile(certPath)
+	if err != nil {
+		return err
+	}
+	key, err := os.ReadFile(keyPath)
+	if err != nil {
+		return err
+	}
+	return sc.StartTLS(ctx, h, cert, key)
 }
 
 func handleHealthz(c *echo.Context) error {
