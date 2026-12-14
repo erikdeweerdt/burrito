@@ -36,12 +36,19 @@ func New(c *config.Config, ctx context.Context, cl client.Client, sessionCookie 
 		return nil, fmt.Errorf("failed to create OIDC provider: %w", err)
 	}
 
+	endpoint := provider.Endpoint()
+	if c.Server.OIDC.ClientSecret == "" {
+		// Public clients authenticate by sending client_id in the form body
+		// rather than an HTTP Basic header with an empty password.
+		endpoint.AuthStyle = oauth2.AuthStyleInParams
+	}
+
 	oauth.OidcProvider = provider
 	oauth.OAuth2Config = &oauth2.Config{
 		ClientID:     c.Server.OIDC.ClientID,
-		ClientSecret: c.Server.OIDC.ClientSecret, // Should be set from env var BURRITO_SERVER_OIDC_CLIENTSECRET
+		ClientSecret: c.Server.OIDC.ClientSecret, // Optional for public PKCE clients; set via BURRITO_SERVER_OIDC_CLIENTSECRET for confidential clients
 		RedirectURL:  c.Server.OIDC.RedirectURL,
-		Endpoint:     provider.Endpoint(),
+		Endpoint:     endpoint,
 		Scopes:       c.Server.OIDC.Scopes,
 	}
 	oauth.SessionCookie = sessionCookie
@@ -52,8 +59,9 @@ func New(c *config.Config, ctx context.Context, cl client.Client, sessionCookie 
 }
 
 func (o *OAuthAuthHandlers) HandleLogin(c *echo.Context) error {
-	// Generate state parameter for CSRF protection
+	// Generate state parameter for CSRF protection and a PKCE verifier (RFC 7636)
 	state := generateRandomString(32)
+	pkceVerifier := oauth2.GenerateVerifier()
 
 	sess, err := session.Get(o.SessionCookie, c)
 	if err != nil {
@@ -64,13 +72,18 @@ func (o *OAuthAuthHandlers) HandleLogin(c *echo.Context) error {
 		}
 	}
 
-	// State is stored in session for verification in callback handler
+	// State and PKCE verifier are stored in session for verification in callback handler
 	sess.Values["oauth_state"] = state
+	sess.Values["oauth_pkce_verifier"] = pkceVerifier
 	if err := sess.Save(c.Request(), c.Response()); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to save session")
 	}
 
-	authURL := o.OAuth2Config.AuthCodeURL(state, oauth2.AccessTypeOffline)
+	authURL := o.OAuth2Config.AuthCodeURL(
+		state,
+		oauth2.AccessTypeOffline,
+		oauth2.S256ChallengeOption(pkceVerifier),
+	)
 	return c.Redirect(http.StatusTemporaryRedirect, authURL)
 }
 
@@ -91,9 +104,18 @@ func (o *OAuthAuthHandlers) HandleCallback(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid state parameter")
 	}
 
+	pkceVerifier, ok := sess.Values["oauth_pkce_verifier"].(string)
+	if !ok || pkceVerifier == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "Missing PKCE verifier")
+	}
+
 	// Exchange code for token
 	code := c.QueryParam("code")
-	token, err := o.OAuth2Config.Exchange(context.Background(), code)
+	token, err := o.OAuth2Config.Exchange(
+		context.Background(),
+		code,
+		oauth2.VerifierOption(pkceVerifier),
+	)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to exchange code for token")
 	}
@@ -143,6 +165,7 @@ func (o *OAuthAuthHandlers) HandleCallback(c *echo.Context) error {
 	sess.Values["name"] = claims.Name
 	sess.Values["picture"] = claims.Picture
 	delete(sess.Values, "oauth_state") // Clean up state
+	delete(sess.Values, "oauth_pkce_verifier")
 	if err := sess.Save(c.Request(), c.Response()); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to save session")
 	}
