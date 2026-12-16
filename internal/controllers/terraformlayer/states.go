@@ -26,12 +26,12 @@ func (r *Reconciler) GetState(ctx context.Context, layer *configv1alpha1.Terrafo
 	c1, IsRunning := r.IsRunning(layer)
 	c2, IsLastPlanTooOld := r.IsLastPlanTooOld(layer)
 	c3, IsLastRelevantCommitPlanned := r.IsLastRelevantCommitPlanned(layer)
-	c4, HasLastPlanFailed := r.HasLastPlanFailed(layer)
+	c7, retryInfo := r.HasLastRunReachedRetryLimit(layer, repo)
+	LastPlanExhausted := retryInfo.reachedLimit && retryInfo.action == string(PlanAction)
+	c4, HasLastPlanFailed := r.HasLastPlanFailed(layer, LastPlanExhausted)
 	c5, IsApplyUpToDate := r.IsApplyUpToDate(layer)
 	c6, IsSyncScheduled := r.IsSyncScheduled(layer)
-	c7, retryInfo := r.HasLastRunReachedRetryLimit(layer, repo)
 	conditions := []metav1.Condition{c1, c2, c3, c4, c5, c6, c7}
-	LastPlanExhausted := retryInfo.reachedLimit && retryInfo.action == string(PlanAction)
 	LastApplyExhausted := retryInfo.reachedLimit && retryInfo.action == string(ApplyAction)
 	switch {
 	case IsRunning:

@@ -78,6 +78,42 @@ func TestGetLayerState(t *testing.T) {
 			expected: "error",
 		},
 		{
+			name: "failed result lookup is not drift",
+			layer: configv1alpha1.TerraformLayer{
+				ObjectMeta: metav1.ObjectMeta{Annotations: baseAnnotations},
+				Status: configv1alpha1.TerraformLayerStatus{
+					Conditions: someCondition,
+					State:      "ApplyNeeded",
+					LastResult: "Error getting last Result",
+				},
+			},
+			expected: "error",
+		},
+		{
+			name: "empty plan",
+			layer: configv1alpha1.TerraformLayer{
+				ObjectMeta: metav1.ObjectMeta{Annotations: baseAnnotations},
+				Status: configv1alpha1.TerraformLayerStatus{
+					Conditions: someCondition,
+					State:      "ApplyNeeded",
+					LastResult: "Plan: 0 to create, 0 to update, 0 to delete",
+				},
+			},
+			expected: "success",
+		},
+		{
+			name: "non-empty plan",
+			layer: configv1alpha1.TerraformLayer{
+				ObjectMeta: metav1.ObjectMeta{Annotations: baseAnnotations},
+				Status: configv1alpha1.TerraformLayerStatus{
+					Conditions: someCondition,
+					State:      "ApplyNeeded",
+					LastResult: "Plan: 0 to create, 1 to update, 0 to delete",
+				},
+			},
+			expected: "warning",
+		},
+		{
 			name: "default state is success",
 			layer: configv1alpha1.TerraformLayer{
 				ObjectMeta: metav1.ObjectMeta{Annotations: baseAnnotations},

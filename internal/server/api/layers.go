@@ -10,6 +10,7 @@ import (
 	configv1alpha1 "github.com/padok-team/burrito/api/v1alpha1"
 	"github.com/padok-team/burrito/internal/annotations"
 	"github.com/padok-team/burrito/internal/server/utils"
+	runnerutils "github.com/padok-team/burrito/internal/utils/runner"
 	log "github.com/sirupsen/logrus"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
@@ -260,11 +261,7 @@ func (a *API) getLayerState(layer configv1alpha1.TerraformLayer) string {
 		// otherwise be escalated to "error" by the checks below.
 		return "retriesExhausted"
 	case layer.Status.State == "ApplyNeeded":
-		if layer.Status.LastResult == "Plan: 0 to create, 0 to update, 0 to delete" {
-			state = "success"
-		} else {
-			state = "warning"
-		}
+		state = runnerutils.PlanSummaryStatus(layer.Status.LastResult)
 	case layer.Status.State == "PlanNeeded":
 		state = "warning"
 	}

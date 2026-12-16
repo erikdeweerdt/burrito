@@ -128,7 +128,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	state, conditions := r.GetState(ctx, layer, repository)
 	lastResult := []byte("Layer has never been planned")
-	if layer.Status.LastRun.Name != "" {
+	if _, exhausted := state.(*MaxRetriesReached); exhausted && layer.Status.LastRun.Action == string(PlanAction) {
+		// A failed plan may not have written a result to the datastore.
+		lastResult = []byte("Plan failed")
+	} else if layer.Status.LastRun.Name != "" {
 		lastResult, err = r.Datastore.GetPlan(layer.Namespace, layer.Name, layer.Status.LastRun.Name, "", "short")
 		if err != nil {
 			log.Errorf("failed to get plan for layer %s: %s", layer.Name, err)

@@ -57,8 +57,8 @@ curl http://localhost:8080/metrics | grep controller_runtime
 - **Status label values**:
   - `disabled`: Layer has no conditions set
   - `success`: Layer is in sync and working properly
-  - `warning`: Layer needs plan or apply action
-  - `error`: Layer has errors (missing annotations, plan failures, etc.)
+  - `warning`: Layer needs a plan or has a plan with changes
+  - `error`: Layer exhausted its retries, lacks a plan checksum or needs an apply but has no readable plan summary
   - `running`: Layer is currently executing a run
 
 #### `burrito_terraform_layer_state`
@@ -70,8 +70,8 @@ curl http://localhost:8080/metrics | grep controller_runtime
 - **Status label values**:
   - `disabled`: Layer has no conditions set
   - `success`: Layer is in sync and working properly
-  - `warning`: Layer needs plan or apply action
-  - `error`: Layer has errors (missing annotations, plan failures, etc.)
+  - `warning`: Layer needs a plan or has a plan with changes
+  - `error`: Layer exhausted its retries, lacks a plan checksum or needs an apply but has no readable plan summary
   - `running`: Layer is currently executing a run
 
 #### `burrito_terraform_layer_runs_total`
