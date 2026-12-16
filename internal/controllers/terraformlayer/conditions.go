@@ -97,12 +97,19 @@ func (r *Reconciler) IsLastPlanTooOld(t *configv1alpha1.TerraformLayer) (metav1.
 	return condition, true
 }
 
-func (r *Reconciler) HasLastPlanFailed(t *configv1alpha1.TerraformLayer) (metav1.Condition, bool) {
+func (r *Reconciler) HasLastPlanFailed(t *configv1alpha1.TerraformLayer, planExhausted bool) (metav1.Condition, bool) {
 	condition := metav1.Condition{
 		Type:               "HasLastPlanFailed",
 		ObservedGeneration: t.GetObjectMeta().GetGeneration(),
 		Status:             metav1.ConditionUnknown,
 		LastTransitionTime: metav1.NewTime(time.Now()),
+	}
+	// Only a successful plan updates the checksum. It can still belong to an older run.
+	if planExhausted {
+		condition.Reason = "PlanRetriesExhausted"
+		condition.Message = "The last plan exhausted its retries"
+		condition.Status = metav1.ConditionTrue
+		return condition, true
 	}
 	value, ok := t.Annotations[annotations.LastPlanSum]
 	if !ok {

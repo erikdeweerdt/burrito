@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"regexp"
 
 	tfjson "github.com/hashicorp/terraform-json"
 )
@@ -31,4 +32,17 @@ func GetDiff(plan *tfjson.Plan) (bool, string) {
 		diff = true
 	}
 	return diff, fmt.Sprintf("Plan: %d to create, %d to update, %d to delete", create, update, delete)
+}
+
+var planSummary = regexp.MustCompile(`^Plan: [0-9]+ to create, [0-9]+ to update, [0-9]+ to delete$`)
+
+// PlanSummaryStatus classifies a short plan result for the dashboard and metrics.
+func PlanSummaryStatus(summary string) string {
+	if summary == "Plan: 0 to create, 0 to update, 0 to delete" {
+		return "success"
+	}
+	if !planSummary.MatchString(summary) {
+		return "error"
+	}
+	return "warning"
 }

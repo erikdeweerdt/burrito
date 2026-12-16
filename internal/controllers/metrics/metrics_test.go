@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	configv1alpha1 "github.com/padok-team/burrito/api/v1alpha1"
+	"github.com/padok-team/burrito/internal/annotations"
 	"github.com/padok-team/burrito/internal/controllers/metrics"
 )
 
@@ -46,6 +47,22 @@ var _ = Describe("Metrics", func() {
 	})
 
 	Describe("GetLayerUIStatus", func() {
+		DescribeTable("should not report stale or missing results as drift", func(state, result string) {
+			layer := configv1alpha1.TerraformLayer{
+				ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{annotations.LastPlanSum: "previous-sum"}},
+				Status: configv1alpha1.TerraformLayerStatus{
+					Conditions: []metav1.Condition{{Type: "IsRunning", Status: metav1.ConditionFalse}},
+					State:      state,
+					LastResult: result,
+				},
+			}
+			Expect(metrics.GetLayerStatus(layer)).To(Equal("error"))
+		},
+			Entry("retries exhausted with an old checksum", "MaxRetriesReached", "Plan failed"),
+			Entry("missing short result", "ApplyNeeded", ""),
+			Entry("failed result lookup", "ApplyNeeded", "Error getting last Result"),
+		)
+
 		Context("when layer has no conditions", func() {
 			It("should return disabled", func() {
 				layer := configv1alpha1.TerraformLayer{

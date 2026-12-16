@@ -3,6 +3,7 @@ package metrics
 import (
 	configv1alpha1 "github.com/padok-team/burrito/api/v1alpha1"
 	"github.com/padok-team/burrito/internal/annotations"
+	runnerutils "github.com/padok-team/burrito/internal/utils/runner"
 	"github.com/prometheus/client_golang/prometheus"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -13,12 +14,10 @@ func GetLayerStatus(layer configv1alpha1.TerraformLayer) string {
 	switch {
 	case len(layer.Status.Conditions) == 0:
 		state = "disabled"
+	case layer.Status.State == "MaxRetriesReached":
+		state = "error"
 	case layer.Status.State == "ApplyNeeded":
-		if layer.Status.LastResult == "Plan: 0 to create, 0 to update, 0 to delete" {
-			state = "success"
-		} else {
-			state = "warning"
-		}
+		state = runnerutils.PlanSummaryStatus(layer.Status.LastResult)
 	case layer.Status.State == "PlanNeeded":
 		state = "warning"
 	}

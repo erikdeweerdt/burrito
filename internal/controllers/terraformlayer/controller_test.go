@@ -19,6 +19,7 @@ import (
 	utils "github.com/padok-team/burrito/internal/testing"
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
@@ -604,6 +605,21 @@ var _ = Describe("Layer", func() {
 		})
 	})
 	Describe("Retry limit cases", func() {
+		It("should not apply a previous plan after a scheduled re-plan exhausts its retries", func() {
+			key := types.NamespacedName{Name: "error-case-11", Namespace: "default"}
+			result, layer, reconcileErr, getErr := getResult(key, reconciler)
+			Expect(reconcileErr).NotTo(HaveOccurred())
+			Expect(getErr).NotTo(HaveOccurred())
+			Expect(layer.Status.State).To(Equal("MaxRetriesReached"))
+			Expect(meta.IsStatusConditionTrue(layer.Status.Conditions, "HasLastPlanFailed")).To(BeTrue())
+			Expect(layer.Status.LastResult).To(Equal("Plan failed"))
+			Expect(metrics.GetLayerStatus(*layer)).To(Equal("error"))
+			Expect(result.RequeueAfter).To(Equal(reconciler.Config.Controller.Timers.DriftDetection))
+			runs, err := getLinkedRuns(k8sClient, layer)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(runs.Items).To(BeEmpty())
+		})
+
 		Describe("When a TerraformLayer last plan run has reached the retry limit for the same revision", Ordered, func() {
 			BeforeAll(func() {
 				name = types.NamespacedName{
